@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import requests
 from django.conf import settings
 from django.db import connection
+from django.utils import timezone as dj_timezone
 from rest_framework import status
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
@@ -188,23 +189,26 @@ def analyze_routes(request):
         "reason": rec_reason,
     }
 
-    # 9. Persist analysis to Neon DB / SQLite
-    trip = TripAnalysis.objects.create(
+    # 9. Persist analysis to Neon DB / SQLite (update in place on exact duplicate inputs)
+    trip, _ = TripAnalysis.objects.update_or_create(
         origin_label=origin["label"],
-        origin_lat=origin["lat"],
-        origin_lon=origin["lon"],
         destination_label=dest["label"],
-        destination_lat=dest["lat"],
-        destination_lon=dest["lon"],
         departure_time=departure_time,
         load_weight_lb=load_weight_lb,
         interval_miles=interval_miles,
-        recommended_route_index=rec_index,
-        recommended_summary=rec_summary,
-        routes_payload=evaluated_routes,
-        heatmap_payload=heatmap,
-        briefing_text=briefing_text,
-        briefing_source=briefing_source,
+        defaults={
+            "origin_lat": origin["lat"],
+            "origin_lon": origin["lon"],
+            "destination_lat": dest["lat"],
+            "destination_lon": dest["lon"],
+            "recommended_route_index": rec_index,
+            "recommended_summary": rec_summary,
+            "routes_payload": evaluated_routes,
+            "heatmap_payload": heatmap,
+            "briefing_text": briefing_text,
+            "briefing_source": briefing_source,
+            "created_at": dj_timezone.now(),
+        },
     )
 
     return Response(TripDetailSerializer(trip).data, status=status.HTTP_201_CREATED)

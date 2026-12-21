@@ -8,6 +8,7 @@ import { RouteCard } from "@/components/RouteCard";
 import { RouteMap } from "@/components/RouteMap";
 import { SearchForm } from "@/components/SearchForm";
 import { analyzeRoutes, deleteTrip, fetchTripDetail, fetchTripHistory } from "@/lib/api";
+import { formatEta } from "@/lib/format";
 import type { AnalyzePayload, HeatmapMetric, TripDetail, TripHistoryItem } from "@/types/routing";
 
 export default function HomePage() {
@@ -150,7 +151,8 @@ export default function HomePage() {
                       {item.origin_label} → {item.destination_label}
                     </div>
                     <div className="text-[10px] text-slate-400">
-                      {item.load_weight_lb.toLocaleString()} lb · Every {item.interval_miles} mi
+                      {formatEta(item.departure_time)} · {item.load_weight_lb.toLocaleString()} lb · Every{" "}
+                      {item.interval_miles} mi
                     </div>
                   </div>
                   <Trash2
