@@ -1,15 +1,18 @@
-"""Optional Gemini driver safety briefing with deterministic fallback.
+"""Optional Gemini driver safety briefing with model fallback and deterministic fallback.
 
 Core routing, weather, risk, and recommendation logic NEVER depends on this module.
 """
 
 import logging
+import time
 from typing import Any
 
 import requests
 from django.conf import settings
 
 logger = logging.getLogger(__name__)
+
+RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 
 
 def _deterministic_briefing(
@@ -38,6 +41,35 @@ def _deterministic_briefing(
     else:
         parts.append("Forecast shows manageable conditions across all sampled checkpoints.")
     return " ".join(parts)
+
+
+def _call_gemini(model: str, api_key: str, prompt: str, timeout: int = 5) -> str | None:
+    """Call Gemini REST endpoint with 1 fast retry on transient 429/5xx errors."""
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 180},
+    }
+
+    for attempt in range(2):
+        try:
+            resp = requests.post(url, params={"key": api_key}, json=payload, timeout=timeout)
+            if resp.status_code in RETRYABLE_STATUS_CODES and attempt == 0:
+                time.sleep(0.5)
+                continue
+            resp.raise_for_status()
+            data = resp.json()
+            text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+            return text or None
+        except requests.Timeout:
+            if attempt == 0:
+                continue
+            logger.warning("Gemini model %s timed out.", model)
+            return None
+        except Exception as exc:
+            logger.warning("Gemini model %s failed (attempt %d): %s", model, attempt + 1, exc)
+            return None
+    return None
 
 
 def generate_driver_briefing(
@@ -71,23 +103,13 @@ def generate_driver_briefing(
         )
     prompt = "\n".join(prompt_lines)
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{settings.GEMINI_MODEL}:generateContent"
-    try:
-        resp = requests.post(
-            url,
-            params={"key": api_key},
-            json={
-                "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {"temperature": 0.2, "maxOutputTokens": 180},
-            },
-            timeout=8,
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+    primary_model = getattr(settings, "GEMINI_MODEL", "gemini-3.1-flash-lite")
+    backup_model = getattr(settings, "GEMINI_BACKUP_MODEL", "gemini-2.5-flash-lite")
+    models_to_try = [m for i, m in enumerate([primary_model, backup_model]) if m and m not in [primary_model][:i]]
+
+    for model in models_to_try:
+        text = _call_gemini(model, api_key, prompt, timeout=5)
         if text:
             return text, "gemini"
-    except Exception as exc:
-        logger.warning("Gemini briefing unavailable, using deterministic fallback: %s", exc)
 
     return fallback, "deterministic"

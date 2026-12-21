@@ -1,8 +1,16 @@
 "use client";
 
 import { AlertTriangle, CheckCircle2, Clock, Route as RouteIcon } from "lucide-react";
-import { RISK_BADGE_CLASSES, RISK_COLORS, RISK_LABELS, ROUTE_COLORS, formatDuration } from "@/lib/format";
-import type { RouteOption } from "@/types/routing";
+import { RISK_BADGE_CLASSES, RISK_COLORS, RISK_LABELS, ROUTE_COLORS, formatDuration, formatEta } from "@/lib/format";
+import type { Checkpoint, RouteOption } from "@/types/routing";
+
+function getPeakHazard(checkpoints: Checkpoint[]): Checkpoint | null {
+  if (!checkpoints.length) return null;
+  return checkpoints.reduce((worst, cp) => {
+    if (cp.risk_score !== worst.risk_score) return cp.risk_score > worst.risk_score ? cp : worst;
+    return cp.wind_mph > worst.wind_mph ? cp : worst;
+  }, checkpoints[0]);
+}
 
 interface RouteCardProps {
   route: RouteOption;
@@ -81,6 +89,21 @@ export function RouteCard({ route, selected, onSelect }: RouteCardProps) {
         {s.moderate_miles > 0 && <span className="text-amber-300">Mod: {s.moderate_miles.toFixed(0)} mi</span>}
         <span>Low: {s.low_miles.toFixed(0)} mi</span>
       </div>
+
+      {(() => {
+        const peak = getPeakHazard(route.checkpoints);
+        if (!peak) return null;
+        return (
+          <div className="mt-1.5 flex items-center justify-between gap-2 rounded-md border border-slate-800/90 bg-slate-950/60 px-2 py-1 text-[10px] text-slate-300">
+            <span className="truncate">
+              Peak: <strong>Mi {peak.distance_miles.toFixed(0)}</strong> · Wind {peak.wind_mph.toFixed(0)} mph
+              {peak.snow_in_hr > 0 ? ` · Snow ${peak.snow_in_hr.toFixed(2)} in/h` : ""}
+              {peak.rain_in_hr > 0 ? ` · Rain ${peak.rain_in_hr.toFixed(2)} in/h` : ""}
+            </span>
+            <span className="shrink-0 text-slate-400">{formatEta(peak.eta)}</span>
+          </div>
+        );
+      })()}
 
       {s.load_overrides_count > 0 && (
         <div className="mt-1.5 inline-flex items-center gap-1 rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
