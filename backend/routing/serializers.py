@@ -1,3 +1,5 @@
+from datetime import timedelta, timezone
+
 from rest_framework import serializers
 
 from .models import TripAnalysis
@@ -13,6 +15,17 @@ class RouteAnalyzeRequestSerializer(serializers.Serializer):
     departure_time = serializers.DateTimeField()
     load_weight_lb = serializers.FloatField(min_value=0, max_value=120000)
     interval_miles = serializers.ChoiceField(choices=[10, 25, 50], default=25)
+
+    def validate_departure_time(self, value):
+        from django.utils import timezone as dj_timezone
+
+        dt = value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+        now = dj_timezone.now()
+        if dt < now - timedelta(minutes=15):
+            raise serializers.ValidationError("Departure time cannot be in the past.")
+        if dt > now + timedelta(days=3):
+            raise serializers.ValidationError("Departure time must be within the next 72 hours for accurate forecasting.")
+        return dt
 
 
 class TripHistorySerializer(serializers.ModelSerializer):

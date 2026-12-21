@@ -1,6 +1,8 @@
+from datetime import timedelta
 from unittest.mock import patch
 
 from django.test import TestCase
+from django.utils import timezone as dj_timezone
 from rest_framework.test import APIClient
 
 from routing.models import TripAnalysis
@@ -68,7 +70,7 @@ class RoutingApiTests(TestCase):
                 "destination": "Indianapolis, IN",
                 "destination_lat": 39.7684,
                 "destination_lon": -86.1581,
-                "departure_time": "2026-12-21T12:00:00Z",
+                "departure_time": (dj_timezone.now() + timedelta(hours=1)).isoformat(),
                 "load_weight_lb": 42000,
                 "interval_miles": 25,
             },

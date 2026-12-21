@@ -173,6 +173,8 @@ export function SearchForm({ loading, onSubmit }: SearchFormProps) {
           <input
             type="datetime-local"
             value={departure}
+            min={toLocalDateTimeInput(new Date())}
+            max={toLocalDateTimeInput(new Date(Date.now() + 72 * 60 * 60 * 1000))}
             onChange={(e) => setDeparture(e.target.value)}
             required
             className="w-full rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 py-2 text-xs text-slate-100 outline-none focus:border-sky-500"
