@@ -15,27 +15,30 @@ interface RouteMapProps {
   onSelectRoute: (index: number) => void;
 }
 
-const DARK_STYLE: maplibregl.StyleSpecification = {
+const FREE_OSM_STYLE: maplibregl.StyleSpecification = {
   version: 8,
   sources: {
-    carto: {
+    osm: {
       type: "raster",
-      tiles: [
-        "https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png",
-        "https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png",
-        "https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png",
-      ],
+      tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
       tileSize: 256,
-      attribution: "&copy; OpenStreetMap contributors &copy; CARTO",
+      maxzoom: 19,
+      attribution: "&copy; OpenStreetMap contributors",
     },
   },
   layers: [
     {
-      id: "carto-base",
+      id: "osm-base",
       type: "raster",
-      source: "carto",
+      source: "osm",
       minzoom: 0,
       maxzoom: 19,
+      paint: {
+        // Subtle muted tone so route lines and weather heatmap stand out clearly
+        "raster-brightness-max": 0.78,
+        "raster-saturation": -0.35,
+        "raster-contrast": 0.08,
+      },
     },
   ],
 };
@@ -142,7 +145,7 @@ export function RouteMap({
 
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: DARK_STYLE,
+      style: FREE_OSM_STYLE,
       center: [-96.5, 39.5],
       zoom: 4,
     });
