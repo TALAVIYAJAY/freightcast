@@ -8,6 +8,7 @@ from rest_framework import status
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
+from .db_init import ensure_schema
 from .models import TripAnalysis
 from .serializers import RouteAnalyzeRequestSerializer, TripDetailSerializer, TripHistorySerializer
 from .services.briefing_service import generate_driver_briefing
@@ -59,6 +60,7 @@ def geocode(request):
 
 @api_view(["POST"])
 def analyze_routes(request):
+    ensure_schema()
     serializer = RouteAnalyzeRequestSerializer(data=request.data)
     if not serializer.is_valid():
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
@@ -210,12 +212,14 @@ def analyze_routes(request):
 
 @api_view(["GET"])
 def list_trips(request):
+    ensure_schema()
     trips = TripAnalysis.objects.all()[:15]
     return Response({"trips": TripHistorySerializer(trips, many=True).data})
 
 
 @api_view(["GET", "DELETE"])
 def trip_detail(request, trip_id):
+    ensure_schema()
     try:
         trip = TripAnalysis.objects.get(id=trip_id)
     except TripAnalysis.DoesNotExist:
