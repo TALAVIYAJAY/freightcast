@@ -19,9 +19,10 @@ class RoutingApiTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.data["status"], "ok")
 
+    @patch("routing.views.generate_driver_briefing", return_value=("Route A is recommended.", "deterministic"))
     @patch("routing.views.get_hourly_forecasts")
     @patch("routing.views.fetch_three_routes")
-    def test_analyze_routes_end_to_end_persists_trip(self, mock_routes, mock_weather):
+    def test_analyze_routes_end_to_end_persists_trip(self, mock_routes, mock_weather, _mock_briefing):
         mock_routes.return_value = [
             {
                 "index": 0,
