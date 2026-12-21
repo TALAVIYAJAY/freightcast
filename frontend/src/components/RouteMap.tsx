@@ -18,8 +18,7 @@ interface RouteMapProps {
   onSelectRoute: (index: number) => void;
 }
 
-// Free zero-API-key ArcGIS basemap layers (same pattern as PI_NEXT/UrbanMap.tsx).
-// All 3 base layers live in the style so switching modes never remounts the map or loses overlays.
+// Base raster layers only; reference labels are inserted ABOVE the weather wash so city names stay sharp.
 const MAP_STYLE: maplibregl.StyleSpecification = {
   version: 8,
   sources: {
@@ -51,53 +50,55 @@ const MAP_STYLE: maplibregl.StyleSpecification = {
   },
   layers: [
     { id: "base-dark", type: "raster", source: "darkBase", minzoom: 0, maxzoom: 19, layout: { visibility: "visible" } },
-    { id: "base-dark-ref", type: "raster", source: "darkRef", minzoom: 0, maxzoom: 19, layout: { visibility: "visible" } },
     { id: "base-street", type: "raster", source: "streetBase", minzoom: 0, maxzoom: 19, layout: { visibility: "none" } },
     { id: "base-sat", type: "raster", source: "satBase", minzoom: 0, maxzoom: 19, layout: { visibility: "none" } },
-    { id: "base-sat-ref", type: "raster", source: "darkRef", minzoom: 0, maxzoom: 19, layout: { visibility: "none" } },
   ],
 };
 
-function normalizeIntensity(tuple: [number, number, number, number], metric: HeatmapMetric): number {
-  const [riskScore, wind, rain, snow] = tuple;
-  if (metric === "wind") return Math.min(1, Math.max(0.18, wind / 55));
-  if (metric === "rain") return Math.min(1, rain > 0 ? Math.max(0.25, rain / 1.0) : 0);
-  if (metric === "snow") return Math.min(1, snow > 0 ? Math.max(0.25, snow / 3.0) : 0);
-  // Risk score 1..5 -> 0.28..1.0 so even Low corridor points read clearly against the dark map
-  return Math.min(1, Math.max(0.28, (riskScore - 0.2) / 4.8));
-}
-
-function colorForMetric(tuple: [number, number, number, number], metric: HeatmapMetric): string {
+function washColorForMetric(tuple: [number, number, number, number], metric: HeatmapMetric): string {
   const [riskScore, wind, rain, snow] = tuple;
   if (metric === "wind") {
     if (wind >= 55) return RISK_COLORS.no_travel;
     if (wind >= 45) return RISK_COLORS.severe;
     if (wind >= 35) return RISK_COLORS.high;
     if (wind >= 25) return RISK_COLORS.moderate;
-    return RISK_COLORS.low;
+    return "#22c55e";
   }
   if (metric === "rain") {
     if (rain > 1.0) return RISK_COLORS.no_travel;
     if (rain >= 0.5) return RISK_COLORS.severe;
     if (rain >= 0.25) return RISK_COLORS.high;
     if (rain >= 0.1) return RISK_COLORS.moderate;
-    return rain > 0 ? "#38bdf8" : "rgba(56,189,248,0.22)";
+    return rain > 0 ? "#38bdf8" : "#0ea5e9";
   }
   if (metric === "snow") {
     if (snow > 3.0) return RISK_COLORS.no_travel;
     if (snow >= 2.0) return RISK_COLORS.severe;
     if (snow >= 1.0) return RISK_COLORS.high;
     if (snow >= 0.5) return RISK_COLORS.moderate;
-    return snow > 0 ? "#bae6fd" : "rgba(186,230,253,0.22)";
+    return snow > 0 ? "#bae6fd" : "#7dd3fc";
   }
   if (riskScore >= 5) return RISK_COLORS.no_travel;
   if (riskScore >= 4) return RISK_COLORS.severe;
   if (riskScore >= 3) return RISK_COLORS.high;
   if (riskScore >= 2) return RISK_COLORS.moderate;
-  return RISK_COLORS.low;
+  return "#10b981";
 }
 
-function buildHeatmapGeoJson(heatmap: HeatmapPayload | null, hourOffset: number, metric: HeatmapMetric) {
+function washOpacityForMetric(tuple: [number, number, number, number], metric: HeatmapMetric): number {
+  const [riskScore, wind, rain, snow] = tuple;
+  if (metric === "rain") return rain > 0 ? Math.min(0.62, 0.25 + rain * 0.45) : 0.0;
+  if (metric === "snow") return snow > 0 ? Math.min(0.62, 0.25 + snow * 0.22) : 0.0;
+  if (metric === "wind") return Math.min(0.58, 0.14 + Math.min(1, wind / 55) * 0.46);
+  // Risk score 1..5 -> calm translucent green for Low, strong vivid glow for Moderate+
+  if (riskScore >= 5) return 0.65;
+  if (riskScore >= 4) return 0.56;
+  if (riskScore >= 3) return 0.48;
+  if (riskScore >= 2) return 0.4;
+  return 0.18;
+}
+
+function buildWeatherWashGeoJson(heatmap: HeatmapPayload | null, hourOffset: number, metric: HeatmapMetric) {
   if (!heatmap || !heatmap.points.length) {
     return { type: "FeatureCollection" as const, features: [] };
   }
@@ -109,12 +110,9 @@ function buildHeatmapGeoJson(heatmap: HeatmapPayload | null, hourOffset: number,
       return {
         type: "Feature" as const,
         properties: {
-          intensity: normalizeIntensity(tuple, metric),
-          dotColor: colorForMetric(tuple, metric),
-          risk: tuple[0],
-          wind: tuple[1],
-          rain: tuple[2],
-          snow: tuple[3],
+          color: washColorForMetric(tuple, metric),
+          opacity: washOpacityForMetric(tuple, metric),
+          severity: tuple[0],
         },
         geometry: {
           type: "Point" as const,
@@ -183,7 +181,9 @@ function buildSelectedRiskSegmentsGeoJson(route: RouteOption | undefined) {
   let cursor = 0;
   for (let i = 0; i < cps.length - 1; i++) {
     const nextIdx =
-      i === cps.length - 2 ? coords.length - 1 : Math.max(cursor + 1, closestCoordIndex(coords, cps[i + 1].lat, cps[i + 1].lon, cursor));
+      i === cps.length - 2
+        ? coords.length - 1
+        : Math.max(cursor + 1, closestCoordIndex(coords, cps[i + 1].lat, cps[i + 1].lon, cursor));
     const slice = coords.slice(cursor, Math.min(coords.length, nextIdx + 1));
     if (slice.length >= 2) {
       features.push({
@@ -212,6 +212,7 @@ function buildCheckpointsGeoJson(routes: RouteOption[], selectedIndex: number) {
         rain_in_hr: cp.rain_in_hr,
         snow_in_hr: cp.snow_in_hr,
         risk_level: cp.risk_level,
+        risk_score: cp.risk_score,
         risk_label: RISK_LABELS[cp.risk_level],
         color: RISK_COLORS[cp.risk_level],
         load_override: cp.load_override || "",
@@ -224,26 +225,22 @@ function buildCheckpointsGeoJson(routes: RouteOption[], selectedIndex: number) {
   };
 }
 
-function buildEndpointGeoJson(route: RouteOption | undefined) {
-  if (!route || !route.geometry.coordinates.length) {
-    return { type: "FeatureCollection" as const, features: [] };
-  }
-  const coords = route.geometry.coordinates;
-  return {
-    type: "FeatureCollection" as const,
-    features: [
-      {
-        type: "Feature" as const,
-        properties: { label: "A", color: "#10b981" },
-        geometry: { type: "Point" as const, coordinates: coords[0] },
-      },
-      {
-        type: "Feature" as const,
-        properties: { label: "B", color: "#0ea5e9" },
-        geometry: { type: "Point" as const, coordinates: coords[coords.length - 1] },
-      },
-    ],
-  };
+function createPinElement(letter: string, bgColor: string): HTMLDivElement {
+  const el = document.createElement("div");
+  el.textContent = letter;
+  el.style.width = "24px";
+  el.style.height = "24px";
+  el.style.borderRadius = "9999px";
+  el.style.backgroundColor = bgColor;
+  el.style.border = "2.5px solid #f8fafc";
+  el.style.color = "#f8fafc";
+  el.style.fontSize = "11px";
+  el.style.fontWeight = "800";
+  el.style.display = "flex";
+  el.style.alignItems = "center";
+  el.style.justifyContent = "center";
+  el.style.boxShadow = "0 4px 12px rgba(0, 0, 0, 0.55)";
+  return el;
 }
 
 export function RouteMap({
@@ -260,6 +257,7 @@ export function RouteMap({
   const readyRef = useRef(false);
   const popupRef = useRef<maplibregl.Popup | null>(null);
   const hoverPopupRef = useRef<maplibregl.Popup | null>(null);
+  const endpointMarkersRef = useRef<maplibregl.Marker[]>([]);
   const onSelectRouteRef = useRef(onSelectRoute);
   onSelectRouteRef.current = onSelectRoute;
 
@@ -273,7 +271,7 @@ export function RouteMap({
       for (const coord of r.geometry.coordinates) bounds.extend(coord);
     }
     if (!bounds.isEmpty()) {
-      map.fitBounds(bounds, { padding: { top: 70, right: 70, bottom: 140, left: 70 }, duration: 650 });
+      map.fitBounds(bounds, { padding: { top: 75, right: 75, bottom: 145, left: 75 }, duration: 650 });
     }
   };
 
@@ -290,52 +288,45 @@ export function RouteMap({
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
 
     map.on("load", () => {
-      // 1. Vivid corridor weather heatmap + subtle core dots for clear scrubbing feedback
+      // 1. Value-based corridor weather wash (TRUE colors — never fakes red/orange from overlapping point density!)
       map.addSource("corridor-heatmap", {
         type: "geojson",
         data: { type: "FeatureCollection", features: [] },
       });
       map.addLayer({
-        id: "corridor-heatmap-layer",
-        type: "heatmap",
-        source: "corridor-heatmap",
-        paint: {
-          "heatmap-weight": ["interpolate", ["linear"], ["get", "intensity"], 0, 0, 1, 1],
-          "heatmap-intensity": ["interpolate", ["linear"], ["zoom"], 3, 1.35, 7, 2.0],
-          "heatmap-radius": ["interpolate", ["linear"], ["zoom"], 3, 36, 6, 54, 9, 72],
-          "heatmap-opacity": 0.85,
-          "heatmap-color": [
-            "interpolate",
-            ["linear"],
-            ["heatmap-density"],
-            0,
-            "rgba(0,0,0,0)",
-            0.12,
-            "rgba(34,197,94,0.48)",
-            0.35,
-            "rgba(234,179,8,0.75)",
-            0.6,
-            "rgba(249,115,22,0.88)",
-            0.82,
-            "rgba(239,68,68,0.94)",
-            1,
-            "rgba(153,27,27,0.98)",
-          ],
-        },
-      });
-      map.addLayer({
-        id: "corridor-heat-dots",
+        id: "corridor-weather-wash",
         type: "circle",
         source: "corridor-heatmap",
         paint: {
-          "circle-radius": ["interpolate", ["linear"], ["zoom"], 3, 3.2, 7, 5.2],
-          "circle-color": ["get", "dotColor"],
-          "circle-opacity": 0.78,
-          "circle-blur": 0.35,
+          "circle-radius": [
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            3,
+            ["case", [">=", ["get", "severity"], 2], 22, 16],
+            6,
+            ["case", [">=", ["get", "severity"], 2], 36, 26],
+            9,
+            ["case", [">=", ["get", "severity"], 2], 52, 38],
+          ],
+          "circle-color": ["get", "color"],
+          "circle-opacity": ["get", "opacity"],
+          "circle-blur": 0.95,
         },
       });
 
-      // 2. Unselected alternate routes (dashed, clickable)
+      // 2. City & highway reference labels rendered ABOVE the weather wash so text stays sharp
+      map.addLayer({
+        id: "base-ref-labels",
+        type: "raster",
+        source: "darkRef",
+        minzoom: 0,
+        maxzoom: 19,
+        layout: { visibility: "visible" },
+        paint: { "raster-opacity": 0.9 },
+      });
+
+      // 3. Sleek unselected alternate routes (thin dashed, clickable)
       map.addSource("routes-unselected-source", {
         type: "geojson",
         data: { type: "FeatureCollection", features: [] },
@@ -347,13 +338,13 @@ export function RouteMap({
         layout: { "line-cap": "round", "line-join": "round" },
         paint: {
           "line-color": ["get", "color"],
-          "line-width": 4,
-          "line-opacity": 0.65,
-          "line-dasharray": [2.2, 1.8],
+          "line-width": 2.5,
+          "line-opacity": 0.6,
+          "line-dasharray": [2.5, 2],
         },
       });
 
-      // 3. Selected route risk-colored segments with dark casing for crisp contrast
+      // 4. Selected route risk-colored segments with subtle dark casing
       map.addSource("route-selected-source", {
         type: "geojson",
         data: { type: "FeatureCollection", features: [] },
@@ -365,7 +356,7 @@ export function RouteMap({
         layout: { "line-cap": "round", "line-join": "round" },
         paint: {
           "line-color": "#020617",
-          "line-width": 9,
+          "line-width": 7,
           "line-opacity": 0.85,
         },
       });
@@ -376,12 +367,12 @@ export function RouteMap({
         layout: { "line-cap": "round", "line-join": "round" },
         paint: {
           "line-color": ["get", "color"],
-          "line-width": 5,
+          "line-width": 4,
           "line-opacity": 0.98,
         },
       });
 
-      // 4. Crisp checkpoint markers (hover preview + full click popup)
+      // 5. Smart-sized checkpoints: Low stays tiny & clean; Moderate+ stands out prominently
       map.addSource("checkpoints-source", {
         type: "geojson",
         data: { type: "FeatureCollection", features: [] },
@@ -391,40 +382,20 @@ export function RouteMap({
         type: "circle",
         source: "checkpoints-source",
         paint: {
-          "circle-radius": ["interpolate", ["linear"], ["zoom"], 3, 5.5, 8, 8.5],
+          "circle-radius": [
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            3,
+            ["case", [">=", ["get", "risk_score"], 2], 5.5, 2.8],
+            7,
+            ["case", [">=", ["get", "risk_score"], 2], 7.5, 4.8],
+            10,
+            ["case", [">=", ["get", "risk_score"], 2], 9.0, 6.2],
+          ],
           "circle-color": ["get", "color"],
-          "circle-stroke-width": 2,
+          "circle-stroke-width": ["case", [">=", ["get", "risk_score"], 2], 1.8, 1.0],
           "circle-stroke-color": "#0f172a",
-        },
-      });
-
-      // 5. Distinct Origin (A) and Destination (B) pins
-      map.addSource("endpoints-source", {
-        type: "geojson",
-        data: { type: "FeatureCollection", features: [] },
-      });
-      map.addLayer({
-        id: "endpoints-circle",
-        type: "circle",
-        source: "endpoints-source",
-        paint: {
-          "circle-radius": 11,
-          "circle-color": ["get", "color"],
-          "circle-stroke-width": 2.5,
-          "circle-stroke-color": "#f8fafc",
-        },
-      });
-      map.addLayer({
-        id: "endpoints-label",
-        type: "symbol",
-        source: "endpoints-source",
-        layout: {
-          "text-field": ["get", "label"],
-          "text-size": 11,
-          "text-allow-overlap": true,
-        },
-        paint: {
-          "text-color": "#f8fafc",
         },
       });
 
@@ -512,6 +483,8 @@ export function RouteMap({
 
     mapRef.current = map;
     return () => {
+      endpointMarkersRef.current.forEach((m) => m.remove());
+      endpointMarkersRef.current = [];
       hoverPopupRef.current?.remove();
       popupRef.current?.remove();
       map.remove();
@@ -526,16 +499,15 @@ export function RouteMap({
     if (!map) return;
     const apply = () => {
       map.setLayoutProperty("base-dark", "visibility", basemap === "dark" ? "visible" : "none");
-      map.setLayoutProperty("base-dark-ref", "visibility", basemap === "dark" ? "visible" : "none");
       map.setLayoutProperty("base-street", "visibility", basemap === "street" ? "visible" : "none");
       map.setLayoutProperty("base-sat", "visibility", basemap === "satellite" ? "visible" : "none");
-      map.setLayoutProperty("base-sat-ref", "visibility", basemap === "satellite" ? "visible" : "none");
+      map.setLayoutProperty("base-ref-labels", "visibility", basemap === "street" ? "none" : "visible");
     };
     if (readyRef.current) apply();
     else map.once("load", apply);
   }, [basemap]);
 
-  // Update routes, risk-colored segments, checkpoints, and A/B pins
+  // Update routes, risk-colored segments, checkpoints, and HTML A/B markers
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -550,7 +522,20 @@ export function RouteMap({
       (map.getSource("checkpoints-source") as GeoJSONSource | undefined)?.setData(
         buildCheckpointsGeoJson(routes, selectedRouteIndex)
       );
-      (map.getSource("endpoints-source") as GeoJSONSource | undefined)?.setData(buildEndpointGeoJson(selected));
+
+      // Replace crisp HTML A/B endpoint markers (zero font-glyph dependency)
+      endpointMarkersRef.current.forEach((m) => m.remove());
+      endpointMarkersRef.current = [];
+      if (selected && selected.geometry.coordinates.length >= 2) {
+        const coords = selected.geometry.coordinates;
+        const startMarker = new maplibregl.Marker({ element: createPinElement("A", "#10b981") })
+          .setLngLat(coords[0])
+          .addTo(map);
+        const endMarker = new maplibregl.Marker({ element: createPinElement("B", "#0ea5e9") })
+          .setLngLat(coords[coords.length - 1])
+          .addTo(map);
+        endpointMarkersRef.current.push(startMarker, endMarker);
+      }
     };
     if (readyRef.current) apply();
     else map.once("load", apply);
@@ -565,16 +550,16 @@ export function RouteMap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [routes]);
 
-  // Fast client-side heatmap updates (zero network calls while scrubbing)
+  // Fast client-side weather wash updates (zero network calls while scrubbing)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
     const apply = () => {
       const src = map.getSource("corridor-heatmap") as GeoJSONSource | undefined;
-      src?.setData(buildHeatmapGeoJson(heatmap, hourOffset, metric));
-      const vis = showHeatmap ? "visible" : "none";
-      if (map.getLayer("corridor-heatmap-layer")) map.setLayoutProperty("corridor-heatmap-layer", "visibility", vis);
-      if (map.getLayer("corridor-heat-dots")) map.setLayoutProperty("corridor-heat-dots", "visibility", vis);
+      src?.setData(buildWeatherWashGeoJson(heatmap, hourOffset, metric));
+      if (map.getLayer("corridor-weather-wash")) {
+        map.setLayoutProperty("corridor-weather-wash", "visibility", showHeatmap ? "visible" : "none");
+      }
     };
     if (readyRef.current) apply();
     else map.once("load", apply);
