@@ -1,5 +1,6 @@
 """Batched Open-Meteo 0–48h weather fetcher with DB caching and heatmap builder."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -75,17 +76,23 @@ def get_hourly_forecasts(coords: list[tuple[float, float]]) -> dict[str, dict[st
     result: dict[str, dict[str, Any]] = {row.cell_key: row.hourly_payload for row in cached_rows}
 
     missing_keys = [k for k in unique_cells.keys() if k not in result]
-    for i in range(0, len(missing_keys), OPEN_METEO_BATCH_SIZE):
-        batch_keys = missing_keys[i : i + OPEN_METEO_BATCH_SIZE]
-        batch_coords = [unique_cells[k] for k in batch_keys]
-        payloads = _fetch_open_meteo_batch(batch_coords)
+    batches = [
+        (missing_keys[i : i + OPEN_METEO_BATCH_SIZE], [unique_cells[k] for k in missing_keys[i : i + OPEN_METEO_BATCH_SIZE]])
+        for i in range(0, len(missing_keys), OPEN_METEO_BATCH_SIZE)
+    ]
 
-        for key, (lat, lon), hourly in zip(batch_keys, batch_coords, payloads):
-            result[key] = hourly
-            WeatherCache.objects.update_or_create(
-                cell_key=key,
-                defaults={"lat": lat, "lon": lon, "hourly_payload": hourly},
-            )
+    if batches:
+        # Fetch batches concurrently so long 10-mile routes finish in seconds
+        with ThreadPoolExecutor(max_workers=min(4, len(batches))) as pool:
+            futures = [(batch_keys, batch_coords, pool.submit(_fetch_open_meteo_batch, batch_coords)) for batch_keys, batch_coords in batches]
+            for batch_keys, batch_coords, future in futures:
+                payloads = future.result()
+                for key, (lat, lon), hourly in zip(batch_keys, batch_coords, payloads):
+                    result[key] = hourly
+                    WeatherCache.objects.update_or_create(
+                        cell_key=key,
+                        defaults={"lat": lat, "lon": lon, "hourly_payload": hourly},
+                    )
 
     return result
 

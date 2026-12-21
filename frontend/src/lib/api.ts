@@ -1,6 +1,13 @@
 import type { AnalyzePayload, GeoPlace, TripDetail, TripHistoryItem } from "@/types/routing";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "/api";
+function getApiBase(): string {
+  if (process.env.NEXT_PUBLIC_API_URL) return process.env.NEXT_PUBLIC_API_URL;
+  // In local dev, call Django directly (CORS enabled) to avoid Next.js dev proxy's 30s ECONNRESET timeout.
+  if (typeof window !== "undefined" && (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")) {
+    return "http://127.0.0.1:8000/api";
+  }
+  return "/api";
+}
 
 async function handleJson<T>(res: Response): Promise<T> {
   if (!res.ok) {
@@ -23,13 +30,13 @@ async function handleJson<T>(res: Response): Promise<T> {
 
 export async function searchPlaces(query: string): Promise<GeoPlace[]> {
   if (query.trim().length < 2) return [];
-  const res = await fetch(`${API_BASE}/geocode/?q=${encodeURIComponent(query.trim())}`);
+  const res = await fetch(`${getApiBase()}/geocode/?q=${encodeURIComponent(query.trim())}`);
   const data = await handleJson<{ results: GeoPlace[] }>(res);
   return data.results || [];
 }
 
 export async function analyzeRoutes(payload: AnalyzePayload): Promise<TripDetail> {
-  const res = await fetch(`${API_BASE}/routes/analyze/`, {
+  const res = await fetch(`${getApiBase()}/routes/analyze/`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -38,18 +45,18 @@ export async function analyzeRoutes(payload: AnalyzePayload): Promise<TripDetail
 }
 
 export async function fetchTripHistory(): Promise<TripHistoryItem[]> {
-  const res = await fetch(`${API_BASE}/trips/`);
+  const res = await fetch(`${getApiBase()}/trips/`);
   const data = await handleJson<{ trips: TripHistoryItem[] }>(res);
   return data.trips || [];
 }
 
 export async function fetchTripDetail(tripId: string): Promise<TripDetail> {
-  const res = await fetch(`${API_BASE}/trips/${tripId}/`);
+  const res = await fetch(`${getApiBase()}/trips/${tripId}/`);
   return handleJson<TripDetail>(res);
 }
 
 export async function deleteTrip(tripId: string): Promise<void> {
-  const res = await fetch(`${API_BASE}/trips/${tripId}/`, { method: "DELETE" });
+  const res = await fetch(`${getApiBase()}/trips/${tripId}/`, { method: "DELETE" });
   if (!res.ok && res.status !== 204) {
     throw new Error("Could not delete trip.");
   }

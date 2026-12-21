@@ -53,7 +53,12 @@ def _call_gemini(model: str, api_key: str, prompt: str, timeout: int = 5) -> str
 
     for attempt in range(2):
         try:
-            resp = requests.post(url, params={"key": api_key}, json=payload, timeout=timeout)
+            resp = requests.post(
+                url,
+                headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+                json=payload,
+                timeout=timeout,
+            )
             if resp.status_code in RETRYABLE_STATUS_CODES and attempt == 0:
                 time.sleep(0.5)
                 continue
